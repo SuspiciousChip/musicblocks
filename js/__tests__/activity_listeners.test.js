@@ -402,6 +402,7 @@ describe("Activity Event Listener Management", () => {
         expect(countByType("touchstart")).toBe(1);
         expect(countByType("touchmove")).toBe(1);
         expect(countByType("touchend")).toBe(1);
+        expect(countByType("touchcancel")).toBe(1);
         expect(countByType("wheel")).toBe(1);
     });
 
@@ -415,11 +416,116 @@ describe("Activity Event Listener Management", () => {
         activity._setupBlocksContainerEvents();
 
         expect(removeSpy).toHaveBeenCalledWith(myCanvas, "touchstart", expect.any(Function), {
-            passive: true
+            passive: true,
+            capture: true
         });
         expect(removeSpy).toHaveBeenCalledWith(myCanvas, "touchmove", expect.any(Function), {
-            passive: false
+            passive: false,
+            capture: true
         });
-        expect(removeSpy).toHaveBeenCalledWith(myCanvas, "touchend", expect.any(Function));
+        expect(removeSpy).toHaveBeenCalledWith(myCanvas, "touchend", expect.any(Function), {
+            capture: true
+        });
+        expect(removeSpy).toHaveBeenCalledWith(myCanvas, "touchcancel", expect.any(Function), {
+            capture: true
+        });
+    });
+
+    test("should keep palm touches from reaching canvas handlers while a stylus is active", () => {
+        activity._setupBlocksContainerEvents();
+
+        const myCanvas = document.getElementById("myCanvas");
+        const stylus = { identifier: 1, touchType: "stylus", clientX: 100, clientY: 100 };
+        const palm = { identifier: 2, touchType: "direct", clientX: 120, clientY: 120 };
+        const stylusStart = new Event("touchstart", { bubbles: true, cancelable: true });
+        Object.defineProperties(stylusStart, {
+            touches: { value: [stylus] },
+            changedTouches: { value: [stylus] }
+        });
+        myCanvas.dispatchEvent(stylusStart);
+
+        const palmStart = new Event("touchstart", { bubbles: true, cancelable: true });
+        Object.defineProperties(palmStart, {
+            touches: { value: [stylus, palm] },
+            changedTouches: { value: [palm] }
+        });
+        const stopImmediatePropagation = jest.spyOn(palmStart, "stopImmediatePropagation");
+
+        myCanvas.dispatchEvent(palmStart);
+
+        expect(stopImmediatePropagation).toHaveBeenCalledTimes(1);
+        expect(activity.doLargerBlocks).not.toHaveBeenCalled();
+        expect(activity.doSmallerBlocks).not.toHaveBeenCalled();
+    });
+
+    test("should continue handling ordinary two-finger gestures", () => {
+        activity._setupBlocksContainerEvents();
+
+        const myCanvas = document.getElementById("myCanvas");
+        const first = { identifier: 1, touchType: "direct", clientX: 100, clientY: 100 };
+        const second = { identifier: 2, touchType: "direct", clientX: 200, clientY: 100 };
+        const touchStart = new Event("touchstart", { bubbles: true, cancelable: true });
+        Object.defineProperties(touchStart, {
+            touches: { value: [first, second] },
+            changedTouches: { value: [first, second] }
+        });
+        myCanvas.dispatchEvent(touchStart);
+
+        const movedFirst = { ...first, clientX: 80 };
+        const movedSecond = { ...second, clientX: 220 };
+        const touchMove = new Event("touchmove", { bubbles: true, cancelable: true });
+        Object.defineProperties(touchMove, {
+            touches: { value: [movedFirst, movedSecond] },
+            changedTouches: { value: [movedFirst, movedSecond] }
+        });
+
+        myCanvas.dispatchEvent(touchMove);
+
+        expect(activity.doLargerBlocks).toHaveBeenCalledTimes(1);
+        expect(activity.refreshCanvas).toHaveBeenCalled();
+    });
+
+    test("should restore finger gestures after a stylus contact is cancelled", () => {
+        activity._setupBlocksContainerEvents();
+
+        const myCanvas = document.getElementById("myCanvas");
+        const stylus = { identifier: 1, touchType: "stylus", clientX: 100, clientY: 100 };
+        const stylusStart = new Event("touchstart", { bubbles: true, cancelable: true });
+        Object.defineProperties(stylusStart, {
+            touches: { value: [stylus] },
+            changedTouches: { value: [stylus] }
+        });
+        myCanvas.dispatchEvent(stylusStart);
+
+        const stylusCancel = new Event("touchcancel", { bubbles: true, cancelable: true });
+        Object.defineProperties(stylusCancel, {
+            touches: { value: [] },
+            changedTouches: { value: [stylus] }
+        });
+        myCanvas.dispatchEvent(stylusCancel);
+
+        const first = { identifier: 2, touchType: "direct", clientX: 100, clientY: 100 };
+        const second = { identifier: 3, touchType: "direct", clientX: 200, clientY: 100 };
+        const fingerStart = new Event("touchstart", { bubbles: true, cancelable: true });
+        Object.defineProperties(fingerStart, {
+            touches: { value: [first, second] },
+            changedTouches: { value: [first, second] }
+        });
+        myCanvas.dispatchEvent(fingerStart);
+
+        const fingerMove = new Event("touchmove", { bubbles: true, cancelable: true });
+        Object.defineProperties(fingerMove, {
+            touches: {
+                value: [
+                    { ...first, clientX: 80 },
+                    { ...second, clientX: 220 }
+                ]
+            },
+            changedTouches: { value: [first, second] }
+        });
+        myCanvas.dispatchEvent(fingerMove);
+
+        expect(activity.doLargerBlocks).toHaveBeenCalledTimes(1);
+        expect(activity.refreshCanvas).toHaveBeenCalled();
     });
 });

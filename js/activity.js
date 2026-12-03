@@ -1319,19 +1319,62 @@ class Activity {
                 [null, null]
             ]; // Array to track two fingers (Y and X coordinates)
             let initialPinchDistance = null;
+            const activeStylusTouches = new Set();
+
+            const getTouches = touches => Array.from(touches || []);
+
+            const handleStylusContact = event => {
+                const changedTouches = getTouches(event.changedTouches);
+                const stylusWasActive = activeStylusTouches.size > 0;
+
+                if (event.type === "touchstart") {
+                    for (const touch of changedTouches) {
+                        if (touch.touchType === "stylus") {
+                            activeStylusTouches.add(touch.identifier);
+                        }
+                    }
+                }
+
+                const isPalmOnlyChange =
+                    stylusWasActive &&
+                    changedTouches.length > 0 &&
+                    changedTouches.every(touch => touch.touchType === "direct");
+
+                if (event.type === "touchend" || event.type === "touchcancel") {
+                    for (const touch of changedTouches) {
+                        if (touch.touchType === "stylus") {
+                            activeStylusTouches.delete(touch.identifier);
+                        }
+                    }
+                }
+
+                if (isPalmOnlyChange) {
+                    event.stopImmediatePropagation();
+                    return true;
+                }
+
+                return false;
+            };
 
             /**
              * Handles touch start event on the canvas.
              * @param {TouchEvent} event - The touch event object.
              */
             const __touchStartHandler = event => {
-                if (event.touches.length === 2) {
+                if (handleStylusContact(event)) {
+                    return;
+                }
+
+                const directTouches = getTouches(event.touches).filter(
+                    touch => touch.touchType !== "stylus"
+                );
+                if (directTouches.length === 2) {
                     for (let i = 0; i < 2; i++) {
-                        initialTouches[i][0] = event.touches[i].clientY;
-                        initialTouches[i][1] = event.touches[i].clientX;
+                        initialTouches[i][0] = directTouches[i].clientY;
+                        initialTouches[i][1] = directTouches[i].clientX;
                     }
-                    const dx = event.touches[0].clientX - event.touches[1].clientX;
-                    const dy = event.touches[0].clientY - event.touches[1].clientY;
+                    const dx = directTouches[0].clientX - directTouches[1].clientX;
+                    const dy = directTouches[0].clientY - directTouches[1].clientY;
                     initialPinchDistance = Math.hypot(dx, dy);
                 }
             };
@@ -1339,14 +1382,18 @@ class Activity {
             // Remove previous touchstart event listener if it exists
             if (this._touchStartHandler) {
                 this.removeEventListener(myCanvas, "touchstart", this._touchStartHandler, {
-                    passive: true
+                    passive: true,
+                    capture: true
                 });
             }
 
             // Store the handler reference for future cleanup
             this._touchStartHandler = __touchStartHandler;
 
-            this.addEventListener(myCanvas, "touchstart", __touchStartHandler, { passive: true });
+            this.addEventListener(myCanvas, "touchstart", __touchStartHandler, {
+                passive: true,
+                capture: true
+            });
 
             myCanvas.style.touchAction = "none";
 
@@ -1355,10 +1402,17 @@ class Activity {
              * @param {TouchEvent} event - The touch event object.
              */
             const __touchMoveHandler = event => {
-                if (event.touches.length === 2) {
+                if (handleStylusContact(event)) {
+                    return;
+                }
+
+                const directTouches = getTouches(event.touches).filter(
+                    touch => touch.touchType !== "stylus"
+                );
+                if (directTouches.length === 2) {
                     event.preventDefault();
-                    const dx = event.touches[0].clientX - event.touches[1].clientX;
-                    const dy = event.touches[0].clientY - event.touches[1].clientY;
+                    const dx = directTouches[0].clientX - directTouches[1].clientX;
+                    const dy = directTouches[0].clientY - directTouches[1].clientY;
                     const currentPinchDistance = Math.hypot(dx, dy);
 
                     if (initialPinchDistance !== null && !that.resizeDebounce) {
@@ -1378,8 +1432,8 @@ class Activity {
                     let count = 0;
 
                     for (let i = 0; i < 2; i++) {
-                        const touchY = event.touches[i].clientY;
-                        const touchX = event.touches[i].clientX;
+                        const touchY = directTouches[i].clientY;
+                        const touchX = directTouches[i].clientX;
 
                         if (initialTouches[i][0] !== null && initialTouches[i][1] !== null) {
                             totalDeltaY += touchY - initialTouches[i][0];
@@ -1413,19 +1467,27 @@ class Activity {
             // Remove previous touchmove event listener if it exists
             if (this._touchMoveHandler) {
                 this.removeEventListener(myCanvas, "touchmove", this._touchMoveHandler, {
-                    passive: false
+                    passive: false,
+                    capture: true
                 });
             }
 
             // Store the handler reference for future cleanup
             this._touchMoveHandler = __touchMoveHandler;
 
-            this.addEventListener(myCanvas, "touchmove", __touchMoveHandler, { passive: false });
+            this.addEventListener(myCanvas, "touchmove", __touchMoveHandler, {
+                passive: false,
+                capture: true
+            });
 
             /**
              * Handles touch end event on the canvas.
              */
-            const __touchEndHandler = () => {
+            const __touchEndHandler = event => {
+                if (handleStylusContact(event)) {
+                    return;
+                }
+
                 for (let i = 0; i < 2; i++) {
                     initialTouches[i][0] = null;
                     initialTouches[i][1] = null;
@@ -1435,13 +1497,19 @@ class Activity {
 
             // Remove previous touchend event listener if it exists
             if (this._touchEndHandler) {
-                this.removeEventListener(myCanvas, "touchend", this._touchEndHandler);
+                this.removeEventListener(myCanvas, "touchend", this._touchEndHandler, {
+                    capture: true
+                });
+                this.removeEventListener(myCanvas, "touchcancel", this._touchEndHandler, {
+                    capture: true
+                });
             }
 
             // Store the handler reference for future cleanup
             this._touchEndHandler = __touchEndHandler;
 
-            this.addEventListener(myCanvas, "touchend", __touchEndHandler);
+            this.addEventListener(myCanvas, "touchend", __touchEndHandler, { capture: true });
+            this.addEventListener(myCanvas, "touchcancel", __touchEndHandler, { capture: true });
 
             /**
              * Handles wheel event on the canvas.
