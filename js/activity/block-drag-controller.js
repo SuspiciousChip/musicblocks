@@ -405,6 +405,33 @@ class BlockDragController {
     }
 
     /**
+     * List visible, unoccupied docks that accept a given dock type.
+     * @param {string} type - Source dock type.
+     * @param {number} [blockIndex] - Only inspect this block when validating a selection.
+     * @returns {Array<{targetBlock: number, connectionIndex: number}>}
+     */
+    getEmptyDockTargets(type, blockIndex) {
+        const targets = [];
+        const scan = (block, targetBlock) => {
+            if (
+                !this._isUsableTargetBlock(block) ||
+                block.container.visible === false ||
+                (block.collapsed && !block.isInlineCollapsible())
+            )
+                return;
+            for (let i = this._getDockStartIndex(block); i < block.docks.length; i++) {
+                if (block.connections[i] === null && this._isUsableTargetDock(block, i, type)) {
+                    targets.push({ targetBlock, connectionIndex: i });
+                }
+            }
+        };
+        const blockList = this.blocks.blockList;
+        if (blockIndex === undefined) blockList.forEach(scan);
+        else scan(blockList[blockIndex], blockIndex);
+        return targets;
+    }
+
+    /**
      * Whether block `blk` may not be dragged out of its note: a Silence block, the vspace
      * attached to one, or any block above one in its stack. This is the rule the pointer
      * applies when a block is picked up, so keyboard moves honour it too.
@@ -1008,7 +1035,8 @@ class BlockDragController {
         let insertAfterDefault = true;
 
         // Use spatial grid for O(1) neighbor lookup instead of full blockList scan
-        const nearby = blocks._getNearbyBlocks(x1, y1);
+        const emptyTarget = preferredTarget?.requireEmpty ? preferredTarget : null;
+        const nearby = emptyTarget ? [emptyTarget.targetBlock] : blocks._getNearbyBlocks(x1, y1);
 
         for (let bi = 0; bi < nearby.length; bi++) {
             const b = nearby[bi];
@@ -1064,6 +1092,12 @@ class BlockDragController {
             let bounced = false;
 
             for (let i = start; i < blocks.blockList[b].connections.length; i++) {
+                if (
+                    emptyTarget &&
+                    (i !== emptyTarget.connectionIndex || targetBlock.connections[i] !== null)
+                ) {
+                    continue;
+                }
                 /**
                  * When converting from Python projects to JS format,
                  * sometimes extra null connections are added. We need
